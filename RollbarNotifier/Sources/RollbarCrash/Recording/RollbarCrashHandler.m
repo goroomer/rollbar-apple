@@ -488,7 +488,11 @@ SYNTHESIZE_CRASH_STATE_PROPERTY(BOOL, crashedLastLaunch)
     for (NSDictionary *thread in threads) {
         NSMutableArray *frames = thread[@RollbarCrashField_Backtrace][@RollbarCrashField_Contents];
         NSIndexSet *indexes = [frames indexesOfObjectsPassingTest:^BOOL(NSDictionary * _Nonnull frame, NSUInteger idx, BOOL *_) {
-            return [frame[@RollbarCrashField_InstructionAddr] isEqualToNumber:address];
+            // iOS 26 may serialize instruction_addr as NSNull / a string; -isEqualToNumber:
+            // raises NSInvalidArgumentException on non-NSNumber values, so guard the type.
+            id instructionAddr = frame[@RollbarCrashField_InstructionAddr];
+            return [instructionAddr isKindOfClass:[NSNumber class]]
+                && [(NSNumber *)instructionAddr isEqualToNumber:address];
         }];
 
         if (indexes.firstIndex == 0 && indexes.lastIndex == 1
@@ -513,8 +517,20 @@ SYNTHESIZE_CRASH_STATE_PROPERTY(BOOL, crashedLastLaunch)
         NSDictionary *lastFrame = frames[frames.count - 1];
         NSDictionary *penultimateFrame = frames[frames.count - 2];
 
-        if ([lastFrame[@RollbarCrashField_SymbolAddr] isEqualToNumber:penultimateFrame[@RollbarCrashField_SymbolAddr]]
-            && [penultimateFrame[@RollbarCrashField_InstructionAddr] isEqualToNumber:registers[@"lr"]])
+        // iOS 26 may serialize these addresses as NSNull / a string. -isEqualToNumber:
+        // raises NSInvalidArgumentException when handed a non-NSNumber, which crashes the
+        // whole launch-time report processing path, so require NSNumber before comparing.
+        id lastSymbolAddr = lastFrame[@RollbarCrashField_SymbolAddr];
+        id penultimateSymbolAddr = penultimateFrame[@RollbarCrashField_SymbolAddr];
+        id penultimateInstructionAddr = penultimateFrame[@RollbarCrashField_InstructionAddr];
+        id linkRegister = registers[@"lr"];
+
+        if ([lastSymbolAddr isKindOfClass:[NSNumber class]]
+            && [penultimateSymbolAddr isKindOfClass:[NSNumber class]]
+            && [penultimateInstructionAddr isKindOfClass:[NSNumber class]]
+            && [linkRegister isKindOfClass:[NSNumber class]]
+            && [(NSNumber *)lastSymbolAddr isEqualToNumber:(NSNumber *)penultimateSymbolAddr]
+            && [(NSNumber *)penultimateInstructionAddr isEqualToNumber:(NSNumber *)linkRegister])
         {
             [frames removeObjectAtIndex:frames.count - 2];
         }
